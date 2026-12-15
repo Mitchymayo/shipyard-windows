@@ -221,7 +221,7 @@ impl Yard {
             Some(same::File { key: key_for(path)?, path: path.clone(), size: meta.len(), arrived, filed: false })
         }));
         let before = self.digests.clone();
-        let extras = same::extras(all, &mut self.digests);
+        let extras = same::extras(all, &mut self.digests, same::PATIENCE);
         if self.digests != before {
             if let Ok(data) = serde_json::to_vec(&self.digests) {
                 Yard::write(&self.same_file(), &data);
@@ -307,6 +307,10 @@ impl Yard {
                 Yard::write(&self.cache_file(), &data);
             }
         }
+        // A copy is not offered while the file it matches is itself on its way to the Recycle Bin,
+        // so two clicks can never remove both.
+        let leaving: BTreeSet<&String> = out.iter().filter(|p| p.app.is_some()).map(|p| &p.key).collect();
+        copies.retain(|p: &Proposal| p.same_key.as_ref().is_none_or(|k| !leaving.contains(k)));
         copies.append(&mut out);
         Found { proposals: copies, settled }
     }

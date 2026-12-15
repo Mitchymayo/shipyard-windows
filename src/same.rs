@@ -8,7 +8,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Reading stops after this long, so huge files can never hold up the rest of a scan. What was
+/// read is kept, and the next scan goes on from there.
+pub const PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct File {
@@ -23,7 +27,8 @@ pub struct File {
 /// For each extra copy, by key, the file it is the same as. One copy of every set is never in the
 /// answer: the filed one, else the one that arrived first, else the shorter name. `digests` holds
 /// contents already worked out, so a large file is only read once.
-pub fn extras(files: Vec<File>, digests: &mut BTreeMap<String, String>) -> HashMap<String, File> {
+pub fn extras(files: Vec<File>, digests: &mut BTreeMap<String, String>, patience: Duration) -> HashMap<String, File> {
+    let deadline = Instant::now() + patience;
     let mut by_size: HashMap<u64, Vec<File>> = HashMap::new();
     for file in files.into_iter().filter(|f| f.size > 0) {
         by_size.entry(file.size).or_default().push(file);
@@ -33,7 +38,7 @@ pub fn extras(files: Vec<File>, digests: &mut BTreeMap<String, String>) -> HashM
     for group in by_size.into_values().filter(|g| g.len() > 1) {
         let mut sets: HashMap<String, Vec<File>> = HashMap::new();
         for file in group {
-            let Some(digest) = digest(&file, digests) else { continue };
+            let Some(digest) = digest(&file, digests, deadline) else { continue };
             used.insert(file.key.clone());
             sets.entry(digest).or_default().push(file);
         }
@@ -58,7 +63,7 @@ fn stays_first(a: &File, b: &File) -> Ordering {
         .then(name(a).cmp(&name(b)))
 }
 
-fn digest(file: &File, digests: &mut BTreeMap<String, String>) -> Option<String> {
+fn digest(file: &File, digests: &mut BTreeMap<String, String>, deadline: Instant) -> Option<String> {
     if let Some(known) = digests.get(&file.key) {
         return Some(known.clone());
     }
@@ -69,6 +74,9 @@ fn digest(file: &File, digests: &mut BTreeMap<String, String>) -> Option<String>
     let mut hash = Sha256::new();
     let mut part = vec![0u8; 1 << 20];
     loop {
+        if Instant::now() >= deadline {
+            return None;
+        }
         match handle.read(&mut part).ok()? {
             0 => break,
             n => hash.update(&part[..n]),

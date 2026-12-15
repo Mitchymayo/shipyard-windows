@@ -285,3 +285,19 @@ fn offers_from_an_older_version_still_load() {
     let old = r#"{"file":"a.pdf","key":"k","app":"Zoom","name":null,"folder":null}"#;
     assert_eq!(serde_json::from_str::<Proposal>(old).unwrap().app.as_deref(), Some("Zoom"));
 }
+
+#[test]
+fn copies_are_not_compared_past_the_time_limit() {
+    let dir = scratch("slow");
+    let files: Vec<_> = ["a.bin", "b.bin"]
+        .iter()
+        .map(|name| {
+            let path = drop_file(&dir, name, "same bytes", 30);
+            shipyard::same::File { key: shipyard::yard::key_for(&path).unwrap(), path, size: 10, arrived: SystemTime::now(), filed: false }
+        })
+        .collect();
+    let mut digests = Default::default();
+    assert!(shipyard::same::extras(files.clone(), &mut digests, Duration::ZERO).is_empty());
+    assert_eq!(shipyard::same::extras(files, &mut digests, shipyard::same::PATIENCE).len(), 1, "found on the next scan");
+    fs::remove_dir_all(&dir).unwrap();
+}
