@@ -9,7 +9,7 @@
 //   --downloads <dir> --documents <dir> --apps <dir> --state <file> [--scan | --accept-all | --undo-all]
 
 use shipyard::platform;
-use shipyard::yard::{Found, Move, Proposal, Yard};
+use shipyard::yard::{Found, Item, Move, Proposal, Yard, is_hidden};
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -21,6 +21,8 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuIt
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 const MARK: &str = "SHIPYARD-JSON ";
+/// How many files without an offer the menu lists, the same as on the Mac.
+const OTHERS: usize = 5;
 const FOLDER_FLAGS: [&str; 4] = ["--downloads", "--documents", "--apps", "--state"];
 
 fn option(args: &[String], name: &str) -> Option<String> {
@@ -48,6 +50,11 @@ fn main() {
         option(&args, "--apps").map(PathBuf::from),
         option(&args, "--state").map(PathBuf::from).unwrap_or_else(platform::state_file),
     );
+
+    // The real Videos, Pictures and Music are only used along with the real Documents.
+    if option(&args, "--documents").is_none() {
+        yard.media = None;
+    }
 
     if has("--scan-json") {
         let found = yard.scan(SystemTime::now());
@@ -107,6 +114,9 @@ enum Action {
     Accept(Proposal),
     Skip(Proposal),
     Reveal(PathBuf),
+    Keep(Item),
+    Bin(Item),
+    OpenDownloads,
     Undo(Move),
     ScanNow,
     EmptyBin,
@@ -271,6 +281,30 @@ impl App {
             let _ = menu.append(&PredefinedMenuItem::separator());
         }
 
+        // Everything else in the folder, so a file with no offer does not look overlooked.
+        let others = self.yard.others(&self.proposals);
+        if !others.is_empty() {
+            if count > 0 {
+                let _ = menu.append(&note("No suggestion"));
+            }
+            for item in others.iter().take(OTHERS) {
+                let name = item.file.file_name().unwrap_or_default().to_string_lossy().replace('&', "&&");
+                let sub = Submenu::new(&name, true);
+                if let Some(folder) = self.yard.home(item) {
+                    let label = format!("Keep in {}", folder.file_name().unwrap_or_default().to_string_lossy().replace('&', "&&"));
+                    let _ = sub.append(&MenuItem::with_id(self.add(Action::Keep(item.clone())), label, true, None));
+                }
+                let _ = sub.append(&MenuItem::with_id(self.add(Action::Bin(item.clone())), "Move to Recycle Bin", true, None));
+                let _ = sub.append(&MenuItem::with_id(self.add(Action::Reveal(item.file.clone())), "Show in File Explorer", true, None));
+                let _ = menu.append(&sub);
+            }
+            if others.len() > OTHERS {
+                let more = format!("and {} more in Downloads", others.len() - OTHERS);
+                let _ = menu.append(&MenuItem::with_id(self.add(Action::OpenDownloads), more, true, None));
+            }
+            let _ = menu.append(&PredefinedMenuItem::separator());
+        }
+
         if !self.yard.history.is_empty() {
             let _ = menu.append(&note("Recently sorted"));
             for mv in self.yard.history.clone().into_iter().take(10) {
@@ -298,10 +332,7 @@ impl App {
             .map(|entries| {
                 entries
                     .flatten()
-                    .filter(|e| {
-                        let name = e.file_name().to_string_lossy().to_lowercase();
-                        !name.starts_with('.') && name != "desktop.ini"
-                    })
+                    .filter(|e| !is_hidden(&e.file_name().to_string_lossy()))
                     .count()
             })
             .unwrap_or(0)
@@ -393,6 +424,9 @@ fn run_tray(yard: Yard, args: Vec<String>) {
                         app.proposals.retain(|q| q.key != p.key);
                     }
                     Action::Reveal(file) => platform::reveal(&file),
+                    Action::Keep(item) => failed = app.yard.keep(&item).err(),
+                    Action::Bin(item) => failed = app.yard.bin(&item).err(),
+                    Action::OpenDownloads => platform::open_folder(&app.yard.downloads),
                     Action::Undo(mv) => failed = app.yard.undo(&mv).err(),
                     Action::ScanNow => {}
                     // Windows asks before it deletes anything. Files Shipyard binned go too,

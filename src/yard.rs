@@ -1,7 +1,7 @@
 //! The folders Shipyard works in, the scan, and the record of what it did. Paths can be
 //! overridden so the whole thing can be tried on a scratch folder.
 
-use crate::rules::{self, Naming};
+use crate::rules::{self, Kind, Naming};
 use crate::{extract, platform};
 use chrono::{DateTime, Datelike, Local};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,13 @@ pub struct Proposal {
     pub app: Option<String>,
     pub name: Option<String>,
     pub folder: Option<PathBuf>,
+}
+
+/// Something in Downloads that Shipyard has no offer for.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub file: PathBuf,
+    pub key: String,
 }
 
 /// One finished move, kept so it can be put back.
@@ -49,6 +56,9 @@ pub struct Yard {
     pub documents: PathBuf,
     /// `Some` in tests and trials: a folder whose entries stand in for installed apps.
     pub apps: Option<PathBuf>,
+    /// `Some` unless this is the real thing: the folder that stands in for the one holding
+    /// Videos, Pictures and Music, so a trial never touches the real ones.
+    pub media: Option<PathBuf>,
     pub state_file: PathBuf,
     pub skipped: BTreeSet<String>,
     pub history: Vec<Move>,
@@ -83,12 +93,27 @@ fn free(name: &str, folder: &Path) -> PathBuf {
     candidate
 }
 
+/// Endings browsers give a download that is still arriving.
+fn unfinished(name: &str) -> bool {
+    let ext = rules::split_ext(name).1.to_lowercase();
+    ["crdownload", "download", "part", "partial", "tmp", "opdownload"].contains(&ext.as_str())
+}
+
+/// Files that are there but nobody put there.
+pub fn is_hidden(name: &str) -> bool {
+    name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini")
+}
+
 /// Moves a file, also across drives, where a plain rename is refused.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    fs::copy(from, to)?;
+    if let Err(e) = fs::copy(from, to) {
+        // A full disk halfway through must not leave a broken copy behind.
+        let _ = fs::remove_file(to);
+        return Err(e);
+    }
     fs::remove_file(from)
 }
 
@@ -96,6 +121,7 @@ impl Yard {
     pub fn new(downloads: PathBuf, documents: PathBuf, apps: Option<PathBuf>, state_file: PathBuf) -> Yard {
         let saved: Saved = fs::read(&state_file).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
         let mut yard = Yard {
+            media: Some(documents.parent().map(Path::to_path_buf).unwrap_or_default()),
             downloads,
             documents,
             apps,
@@ -161,11 +187,10 @@ impl Yard {
         for file in files {
             let name = file_name(&file);
             let Ok(meta) = fs::metadata(&file) else { continue };
-            if !meta.is_file() || name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") {
+            if !meta.is_file() || is_hidden(&name) {
                 continue;
             }
-            let ext = rules::split_ext(&name).1.to_lowercase();
-            if ["crdownload", "download", "part", "partial", "tmp", "opdownload"].contains(&ext.as_str()) {
+            if unfinished(&name) {
                 settled = false;
                 continue;
             }
@@ -242,10 +267,87 @@ impl Yard {
             move_file(&p.file, &to).map_err(|e| format!("{name} could not be moved: {e}"))?;
             (to.display().to_string(), false)
         };
-        self.history.insert(0, Move { from: p.file.display().to_string(), to: to.clone(), trashed, size });
+        self.record(&p.file, &to, trashed, size);
+        Ok(to)
+    }
+
+    fn record(&mut self, from: &Path, to: &str, trashed: bool, size: Option<u64>) {
+        self.history.insert(0, Move { from: from.display().to_string(), to: to.to_string(), trashed, size });
         self.history.truncate(20);
         self.save();
+    }
+
+    /// Files and folders in Downloads that are not in `offers`, newest arrival first. Downloads
+    /// that are still arriving are left out, so one cannot be thrown away halfway.
+    pub fn others(&self, offers: &[Proposal]) -> Vec<Item> {
+        let mut found: Vec<(SystemTime, Item)> = fs::read_dir(&self.downloads)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let file = entry.path();
+                let name = file_name(&file);
+                if is_hidden(&name) || unfinished(&name) || offers.iter().any(|p| p.file == file) {
+                    return None;
+                }
+                let meta = fs::metadata(&file).ok()?;
+                let arrived = meta.created().or_else(|_| meta.modified()).unwrap_or(UNIX_EPOCH);
+                Some((arrived, Item { key: key_for(&file)?, file }))
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.into_iter().map(|(_, item)| item).collect()
+    }
+
+    /// Where a file goes when it is kept: by its kind. `None` for kinds with no clear home, such
+    /// as archives, installers, code and folders.
+    pub fn home(&self, item: &Item) -> Option<PathBuf> {
+        if !item.file.is_file() {
+            return None;
+        }
+        let kind = rules::file_kind(&file_name(&item.file))?;
+        match (&self.media, kind) {
+            (_, Kind::Document) => Some(self.documents.clone()),
+            (None, _) => platform::media(kind),
+            (Some(base), Kind::Video) => Some(base.join("Videos")),
+            (Some(base), Kind::Audio) => Some(base.join("Music")),
+            (Some(base), Kind::Picture) => Some(base.join("Pictures")),
+        }
+    }
+
+    /// Keeps something Shipyard has no offer for: moves it, under its own name, to the folder for
+    /// its kind. Returns where it went.
+    pub fn keep(&mut self, item: &Item) -> Result<String, String> {
+        let name = self.check(item)?;
+        let dir = self.home(item).ok_or(format!("Shipyard does not know where {name} belongs."))?;
+        let size = fs::metadata(&item.file).ok().map(|m| m.len());
+        fs::create_dir_all(&dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
+        let to = free(&name, &dir);
+        move_file(&item.file, &to).map_err(|e| format!("{name} could not be moved: {e}"))?;
+        let to = to.display().to_string();
+        self.record(&item.file, &to, false, size);
         Ok(to)
+    }
+
+    /// Moves something Shipyard has no offer for to the Recycle Bin.
+    pub fn bin(&mut self, item: &Item) -> Result<(), String> {
+        let name = self.check(item)?;
+        let size = fs::metadata(&item.file).ok().map(|m| m.len());
+        trash::delete(&item.file).map_err(|e| format!("{name} could not be moved to the Recycle Bin: {e}"))?;
+        self.record(&item.file, "Recycle Bin", true, size);
+        Ok(())
+    }
+
+    /// The menu may have been open while another file took this name. Returns the name.
+    fn check(&self, item: &Item) -> Result<String, String> {
+        let name = file_name(&item.file);
+        if !item.file.exists() {
+            return Err(format!("{name} is no longer in Downloads."));
+        }
+        if key_for(&item.file).as_deref() != Some(item.key.as_str()) {
+            return Err(format!("{name} has changed since the list was made. Look again before moving it."));
+        }
+        Ok(name)
     }
 
     /// Drops moves that can no longer be undone because the file is gone: deleted, moved

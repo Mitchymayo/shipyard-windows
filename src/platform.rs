@@ -12,6 +12,28 @@ pub fn documents() -> PathBuf {
     dirs::document_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Documents"))
 }
 
+/// Where the system keeps each kind of file. Asked one by one, because OneDrive moves some of
+/// these folders and not others.
+pub fn media(kind: crate::rules::Kind) -> Option<PathBuf> {
+    use crate::rules::Kind;
+    match kind {
+        Kind::Video => dirs::video_dir(),
+        Kind::Audio => dirs::audio_dir(),
+        Kind::Picture => dirs::picture_dir(),
+        Kind::Document => Some(documents()),
+    }
+}
+
+/// Opens a folder in the file manager.
+pub fn open_folder(folder: &Path) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(folder).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(folder).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = folder;
+}
+
 pub fn state_file() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default()).join("Shipyard").join("state.json")
 }

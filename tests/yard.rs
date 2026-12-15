@@ -1,7 +1,7 @@
 //! Tries the whole thing on a scratch folder: scan, accept, undo. On Windows this includes
 //! moving an installer to the real Recycle Bin and taking it back out.
 
-use shipyard::yard::Yard;
+use shipyard::yard::{Proposal, Yard};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -143,6 +143,65 @@ fn only_an_installer_older_than_its_app_is_offered() {
         assert!(old.exists(), "the installer came back out of the Recycle Bin");
         assert_eq!(fs::read(&old).unwrap(), b"old installer");
         assert!(y.history.is_empty());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn files_without_an_offer_are_listed_kept_and_binned() {
+    let dir = scratch("others");
+    let dl = dir.join("dl");
+    for name in ["old.zip", "clip.mp4", "half.mp4.crdownload", ".hidden", "desktop.ini", "offered.pdf", "shot.PNG", "song.mp3", "plans.docx", "tool.exe", "code.rs"] {
+        fs::write(dl.join(name), name).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    fs::create_dir(dl.join("a folder")).unwrap();
+    let mut y = yard(&dir);
+    let offer = Proposal { file: dl.join("offered.pdf"), key: String::new(), app: None, name: None, folder: None };
+    let names = |y: &Yard| -> Vec<String> {
+        y.others(std::slice::from_ref(&offer)).iter().map(|i| i.file.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    };
+    let item = |y: &Yard, name: &str| y.others(&[]).into_iter().find(|i| i.file.ends_with(name)).unwrap();
+    let want = ["a folder", "code.rs", "tool.exe", "plans.docx", "song.mp3", "shot.PNG", "clip.mp4", "old.zip"];
+    assert_eq!(names(&y), want, "newest first, without offers, hidden files and unfinished downloads");
+
+    let home = |name: &str| y.home(&item(&y, name));
+    assert_eq!(home("clip.mp4"), Some(dir.join("Videos")));
+    assert_eq!(home("shot.PNG"), Some(dir.join("Pictures")));
+    assert_eq!(home("song.mp3"), Some(dir.join("Music")));
+    assert_eq!(home("plans.docx"), Some(dir.join("docs")));
+    for name in ["old.zip", "tool.exe", "code.rs", "a folder"] {
+        assert_eq!(home(name), None, "{name} has no clear home");
+    }
+
+    // Keeping never overwrites, and can be undone.
+    fs::create_dir_all(dir.join("Videos")).unwrap();
+    fs::write(dir.join("Videos").join("clip.mp4"), b"already here").unwrap();
+    let clip = item(&y, "clip.mp4");
+    let to = y.keep(&clip).unwrap();
+    assert!(to.ends_with("clip 2.mp4"), "{to}");
+    assert!(!names(&y).contains(&"clip.mp4".to_string()));
+    assert!(y.keep(&clip).is_err(), "a second click on the same item does nothing");
+    let mv = y.history[0].clone();
+    y.undo(&mv).unwrap();
+    assert_eq!(fs::read(dl.join("clip.mp4")).unwrap(), b"clip.mp4");
+    assert_eq!(fs::read(dir.join("Videos").join("clip.mp4")).unwrap(), b"already here");
+
+    // A file that took the name of a listed one is left alone.
+    let shot = item(&y, "shot.PNG");
+    fs::write(dl.join("shot.PNG"), b"another picture with the same name").unwrap();
+    assert!(y.keep(&shot).is_err());
+    assert!(y.bin(&shot).is_err());
+    assert!(dl.join("shot.PNG").exists());
+
+    #[cfg(windows)]
+    for name in ["old.zip", "a folder"] {
+        let binned = item(&y, name);
+        y.bin(&binned).unwrap();
+        assert!(!dl.join(name).exists(), "{name} went to the Recycle Bin");
+        let mv = y.history[0].clone();
+        y.undo(&mv).unwrap();
+        assert!(dl.join(name).exists(), "{name} came back out");
     }
     let _ = fs::remove_dir_all(&dir);
 }

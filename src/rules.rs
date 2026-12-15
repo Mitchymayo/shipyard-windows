@@ -55,6 +55,30 @@ const FILLER: &[&str] = &[
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+/// The kinds of file that have a folder of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Video,
+    Audio,
+    Picture,
+    Document,
+}
+
+/// The kind of a file, from its extension. `None` when it has no clear home, such as archives,
+/// installers and code.
+pub fn file_kind(file_name: &str) -> Option<Kind> {
+    let ext = split_ext(file_name).1.to_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" | "mov" | "mkv" | "avi" | "wmv" | "webm" | "mpg" | "mpeg" | "flv" | "3gp" => Some(Kind::Video),
+        "mp3" | "m4a" | "wav" | "flac" | "aac" | "ogg" | "opus" | "wma" | "aif" | "aiff" => Some(Kind::Audio),
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "bmp" | "tif" | "tiff" | "svg" | "avif" => Some(Kind::Picture),
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "csv" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" | "epub" => {
+            Some(Kind::Document)
+        }
+        _ => None,
+    }
+}
+
 /// Splits "name.ext" into ("name", "ext"). A leading dot is part of the name.
 pub fn split_ext(file_name: &str) -> (&str, &str) {
     match file_name.rfind('.') {
