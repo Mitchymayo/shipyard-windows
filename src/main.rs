@@ -205,6 +205,7 @@ impl App {
     /// The whole menu, built fresh after every scan and every click.
     fn menu(&mut self) -> Menu {
         self.actions.clear();
+        self.yard.prune_history();
         let menu = Menu::new();
         let note = |text: &str| MenuItem::new(text, false, None);
         let count = self.proposals.len();

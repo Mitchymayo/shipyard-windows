@@ -82,6 +82,16 @@ fn documents_are_renamed_moved_and_put_back() {
     assert!(invoice.exists());
     assert!(y.history.is_empty());
 
+    // A move whose file has since been deleted leaves the list.
+    let offer = y.scan(later()).proposals.remove(0);
+    let moved = y.accept(&offer).unwrap();
+    y.prune_history();
+    assert_eq!(y.history.len(), 1, "still there, so still listed");
+    fs::remove_file(&moved).unwrap();
+    y.prune_history();
+    assert!(y.history.is_empty(), "gone for good, so no longer listed");
+    fs::write(&invoice, pdf(&["ACME TOOLS", "Invoice", "Invoice date: March 3, 2026", "Total 41.20", "Thank you for your order"])).unwrap();
+
     // A skipped file is not offered again, until it changes.
     let again = y.scan(later()).proposals;
     assert_eq!(again.len(), 1);
@@ -127,6 +137,8 @@ fn only_an_installer_older_than_its_app_is_offered() {
         assert!(!old.exists(), "the installer went to the Recycle Bin");
         let mv = y.history[0].clone();
         assert!(mv.trashed);
+        y.prune_history();
+        assert_eq!(y.history.len(), 1, "in the Recycle Bin, so still listed");
         y.undo(&mv).unwrap();
         assert!(old.exists(), "the installer came back out of the Recycle Bin");
         assert_eq!(fs::read(&old).unwrap(), b"old installer");

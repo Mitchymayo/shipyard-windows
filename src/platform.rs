@@ -70,23 +70,33 @@ mod imp {
         out
     }
 
-    /// Takes the most recently deleted file with this path back out of the Recycle Bin.
-    /// `Ok(false)` when it is not there.
-    pub fn restore_from_bin(original: &Path) -> Result<bool, String> {
+    /// The most recently deleted Recycle Bin item that came from this path.
+    fn bin_item(original: &Path) -> Result<Option<trash::TrashItem>, String> {
         // The same folder can be written two ways (a short "RUNNER~1" form and the long one),
         // so folders are compared after Windows has resolved them.
         let same = |a: &Path, b: &Path| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
             _ => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
         };
-        let (Some(folder), Some(name)) = (original.parent(), original.file_name()) else { return Ok(false) };
+        let (Some(folder), Some(name)) = (original.parent(), original.file_name()) else { return Ok(None) };
         let name = name.to_string_lossy();
         let items = trash::os_limited::list().map_err(|e| e.to_string())?;
-        let item = items
+        Ok(items
             .into_iter()
             .filter(|i| i.name.to_string_lossy().eq_ignore_ascii_case(&name) && same(&i.original_parent, folder))
-            .max_by_key(|i| i.time_deleted);
-        let Some(item) = item else { return Ok(false) };
+            .max_by_key(|i| i.time_deleted))
+    }
+
+    /// Whether a file deleted from this path is still in the Recycle Bin. `None` when the
+    /// Recycle Bin could not be read.
+    pub fn in_bin(original: &Path) -> Option<bool> {
+        bin_item(original).ok().map(|i| i.is_some())
+    }
+
+    /// Takes the most recently deleted file with this path back out of the Recycle Bin.
+    /// `Ok(false)` when it is not there.
+    pub fn restore_from_bin(original: &Path) -> Result<bool, String> {
+        let Some(item) = bin_item(original)? else { return Ok(false) };
         trash::os_limited::restore_all([item]).map_err(|e| e.to_string())?;
         Ok(true)
     }
@@ -151,6 +161,9 @@ mod imp {
     /// Stands in for the Windows list of installed programs when trying the code elsewhere.
     pub fn installed_apps() -> HashMap<String, SystemTime> {
         HashMap::new()
+    }
+    pub fn in_bin(_original: &Path) -> Option<bool> {
+        None
     }
     pub fn restore_from_bin(_original: &Path) -> Result<bool, String> {
         Err("Restoring from the bin is only built for Windows.".into())

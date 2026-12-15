@@ -248,6 +248,24 @@ impl Yard {
         Ok(to)
     }
 
+    /// Drops moves that can no longer be undone because the file is gone: deleted, moved
+    /// away, or lost when the Recycle Bin was emptied. Something deleted for good never
+    /// stays in the list.
+    pub fn prune_history(&mut self) {
+        let before = self.history.len();
+        self.history.retain(|m| {
+            if m.trashed {
+                // Kept when the Recycle Bin cannot be read: better a stale line than a lost undo.
+                platform::in_bin(Path::new(&m.from)).unwrap_or(true)
+            } else {
+                Path::new(&m.to).exists()
+            }
+        });
+        if self.history.len() != before {
+            self.save();
+        }
+    }
+
     /// Leaves the file alone and stops offering it, until the file changes.
     pub fn skip(&mut self, p: &Proposal) {
         self.skipped.insert(p.key.clone());
