@@ -2,7 +2,7 @@
 //! overridden so the whole thing can be tried on a scratch folder.
 
 use crate::rules::{self, Kind, Naming};
-use crate::{extract, platform};
+use crate::{extract, platform, same};
 use chrono::{DateTime, Datelike, Local};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -10,8 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// One thing Shipyard offers to do with a file in Downloads: move an installer to the
-/// Recycle Bin (`app` is set), or rename a document and perhaps move it to `folder`.
+/// One thing Shipyard offers to do with a file in Downloads: move an installer (`app` is set) or
+/// an extra copy (`same` is set) to the Recycle Bin, or rename a document and perhaps move it
+/// to `folder`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
     pub file: PathBuf,
@@ -19,6 +20,11 @@ pub struct Proposal {
     pub app: Option<String>,
     pub name: Option<String>,
     pub folder: Option<PathBuf>,
+    /// A file with exactly the same contents, which stays, and its key when they were compared.
+    #[serde(default)]
+    pub same: Option<PathBuf>,
+    #[serde(default)]
+    pub same_key: Option<String>,
 }
 
 /// Something in Downloads that Shipyard has no offer for.
@@ -65,6 +71,8 @@ pub struct Yard {
     /// What the rules made of each file already read, so a file is only read once. Holds
     /// the proposed name, never the file's text.
     known: BTreeMap<String, Option<Naming>>,
+    /// Contents already compared, by file key.
+    digests: BTreeMap<String, String>,
 }
 
 fn seconds(t: SystemTime) -> u64 {
@@ -129,13 +137,19 @@ impl Yard {
             skipped: saved.skipped.into_iter().collect(),
             history: saved.history,
             known: BTreeMap::new(),
+            digests: BTreeMap::new(),
         };
         yard.known = fs::read(yard.cache_file()).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+        yard.digests = fs::read(yard.same_file()).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
         yard
     }
 
     fn cache_file(&self) -> PathBuf {
         self.state_file.with_file_name("read-cache.json")
+    }
+
+    fn same_file(&self) -> PathBuf {
+        self.state_file.with_file_name("same-cache.json")
     }
 
     fn write(path: &Path, data: &[u8]) {
@@ -174,13 +188,57 @@ impl Yard {
         out
     }
 
-    /// Every file in Downloads that Shipyard has an offer for.
+    /// Files Shipyard moved out of Downloads lately that are still where it put them, so a second
+    /// download of something already filed is noticed too.
+    fn filed(&self) -> Vec<same::File> {
+        self.history
+            .iter()
+            .filter(|m| !m.trashed)
+            .filter_map(|m| {
+                let path = PathBuf::from(&m.to);
+                let meta = fs::symlink_metadata(&path).ok()?;
+                if !meta.is_file() || path.parent() == Some(self.downloads.as_path()) {
+                    return None;
+                }
+                Some(same::File { key: key_for(&path)?, path, size: meta.len(), arrived: UNIX_EPOCH, filed: true })
+            })
+            .collect()
+    }
+
+    /// Extra copies among the files that have finished arriving, by key.
+    fn extra_copies(&mut self, files: &[PathBuf], now: SystemTime) -> HashMap<String, same::File> {
+        let mut all = self.filed();
+        all.extend(files.iter().filter_map(|path| {
+            let name = file_name(path);
+            // Links are left out: a link and its target are one file.
+            let meta = fs::symlink_metadata(path).ok()?;
+            let modified = meta.modified().ok()?;
+            let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
+            if !meta.is_file() || is_hidden(&name) || unfinished(&name) || age < Duration::from_secs(4) {
+                return None;
+            }
+            let arrived = meta.created().unwrap_or(modified);
+            Some(same::File { key: key_for(path)?, path: path.clone(), size: meta.len(), arrived, filed: false })
+        }));
+        let before = self.digests.clone();
+        let extras = same::extras(all, &mut self.digests);
+        if self.digests != before {
+            if let Ok(data) = serde_json::to_vec(&self.digests) {
+                Yard::write(&self.same_file(), &data);
+            }
+        }
+        extras
+    }
+
+    /// Every file in Downloads that Shipyard has an offer for, extra copies first.
     pub fn scan(&mut self, now: SystemTime) -> Found {
         let Ok(entries) = fs::read_dir(&self.downloads) else { return Found { proposals: vec![], settled: true } };
         let apps = self.installed_apps();
         let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         files.sort_by_key(|p| file_name(p).to_lowercase());
         let mut settled = true;
+        let extras = self.extra_copies(&files, now);
+        let mut copies = Vec::new();
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let mut learned = false;
@@ -206,12 +264,19 @@ impl Yard {
             }
             let arrived = meta.created().unwrap_or(modified);
 
-            if let Some(app) = rules::installed_app(&name, apps.keys()) {
-                // Only when the app was installed after this file arrived. An installer that
-                // is newer than the app is an update still waiting to be run.
-                if apps[app] > arrived {
-                    out.push(Proposal { file, key, app: Some(app.clone()), name: None, folder: None });
-                }
+            let app = rules::installed_app(&name, apps.keys());
+            // Only when the app was installed after this file arrived. An installer that
+            // is newer than the app is an update still waiting to be run.
+            if let Some(app) = app.filter(|a| apps[*a] > arrived) {
+                out.push(Proposal { file, key, app: Some(app.clone()), name: None, folder: None, same: None, same_key: None });
+                continue;
+            }
+            if let Some(first) = extras.get(&key) {
+                let (same, same_key) = (Some(first.path.clone()), Some(first.key.clone()));
+                copies.push(Proposal { file, key, app: None, name: None, folder: None, same, same_key });
+                continue;
+            }
+            if app.is_some() {
                 continue;
             }
             if !extract::can_read(&file) {
@@ -233,7 +298,7 @@ impl Yard {
             if folder.is_none() && naming.name == name {
                 continue;
             }
-            out.push(Proposal { file, key, app: None, name: Some(naming.name), folder });
+            out.push(Proposal { file, key, app: None, name: Some(naming.name), folder, same: None, same_key: None });
         }
         let before = self.known.len();
         self.known.retain(|k, _| seen.contains(k));
@@ -242,7 +307,8 @@ impl Yard {
                 Yard::write(&self.cache_file(), &data);
             }
         }
-        Found { proposals: out, settled }
+        copies.append(&mut out);
+        Found { proposals: copies, settled }
     }
 
     /// Does what the proposal offers and records it. Returns where the file went.
@@ -256,8 +322,15 @@ impl Yard {
         if key_for(&p.file).as_deref() != Some(p.key.as_str()) {
             return Err(format!("{name} has changed since Shipyard read it. It will be read again."));
         }
+        // An extra copy only goes while the file it matches is still there, unchanged.
+        if let Some(same) = &p.same {
+            let now = key_for(same);
+            if now.is_none() || now != p.same_key {
+                return Err(format!("{} has been moved or changed, so {name} stays. It will be checked again.", file_name(same)));
+            }
+        }
         let size = fs::metadata(&p.file).ok().map(|m| m.len());
-        let (to, trashed) = if p.app.is_some() {
+        let (to, trashed) = if p.app.is_some() || p.same.is_some() {
             trash::delete(&p.file).map_err(|e| format!("{name} could not be moved to the Recycle Bin: {e}"))?;
             ("Recycle Bin".to_string(), true)
         } else {

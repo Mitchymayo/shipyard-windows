@@ -157,7 +157,7 @@ fn files_without_an_offer_are_listed_kept_and_binned() {
     }
     fs::create_dir(dl.join("a folder")).unwrap();
     let mut y = yard(&dir);
-    let offer = Proposal { file: dl.join("offered.pdf"), key: String::new(), app: None, name: None, folder: None };
+    let offer = Proposal { file: dl.join("offered.pdf"), key: String::new(), app: None, name: None, folder: None, same: None, same_key: None };
     let names = |y: &Yard| -> Vec<String> {
         y.others(std::slice::from_ref(&offer)).iter().map(|i| i.file.file_name().unwrap().to_string_lossy().into_owned()).collect()
     };
@@ -204,4 +204,84 @@ fn files_without_an_offer_are_listed_kept_and_binned() {
         assert!(dl.join(name).exists(), "{name} came back out");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Writes a file that looks `age` seconds old.
+fn drop_file(dir: &Path, name: &str, text: &str, age: u64) -> PathBuf {
+    let path = dir.join("dl").join(name);
+    fs::write(&path, text).unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+    path
+}
+
+fn extra_copies(y: &mut Yard) -> Vec<String> {
+    let short = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+    let mut out: Vec<String> = y
+        .scan(later())
+        .proposals
+        .iter()
+        .filter_map(|p| p.same.as_ref().map(|s| format!("{}={}", short(&p.file), short(s))))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn only_true_copies_are_offered_and_one_always_stays() {
+    let dir = scratch("same");
+    drop_file(&dir, "report.bin", "same bytes", 100);
+    std::thread::sleep(Duration::from_millis(1100)); // the next one arrives later
+    let copy = drop_file(&dir, "report (1).bin", "same bytes", 50);
+    drop_file(&dir, "lookalike.bin", "same size!", 40);
+    drop_file(&dir, "empty.bin", "", 40);
+    drop_file(&dir, "empty (1).bin", "", 40);
+    drop_file(&dir, "half.crdownload", "same bytes", 40);
+
+    let mut y = yard(&dir);
+    assert_eq!(extra_copies(&mut y), ["report (1).bin=report.bin"]);
+    assert_eq!(extra_copies(&mut yard(&dir)), ["report (1).bin=report.bin"], "the same answer from the saved record");
+
+    // Nothing is binned once the file that should stay has changed or gone.
+    let offer = y.scan(later()).proposals.into_iter().find(|p| p.same.is_some()).unwrap();
+    let first = drop_file(&dir, "report.bin", "changed!!!", 10);
+    assert!(y.accept(&offer).is_err());
+    fs::remove_file(&first).unwrap();
+    assert!(y.accept(&offer).is_err());
+    assert!(copy.exists());
+    assert!(extra_copies(&mut y).is_empty(), "the last copy is never offered");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_second_download_of_a_filed_document_is_recognised() {
+    let dir = scratch("again");
+    drop_file(&dir, "notes.txt", "my notes", 40);
+    let mut y = yard(&dir);
+    let item = y.others(&[]).into_iter().next().unwrap();
+    let kept = PathBuf::from(y.keep(&item).unwrap());
+    drop_file(&dir, "notes.txt", "my notes", 20);
+    let offer = y.scan(later()).proposals.into_iter().next().unwrap();
+    assert_eq!(offer.same.as_deref(), Some(kept.as_path()));
+
+    y.skip(&offer);
+    assert!(y.scan(later()).proposals.is_empty(), "a skipped copy is not offered again");
+
+    // On Windows, through the real Recycle Bin and back.
+    #[cfg(windows)]
+    {
+        y.accept(&offer).unwrap();
+        assert!(!offer.file.exists());
+        let mv = y.history[0].clone();
+        assert!(mv.trashed);
+        y.undo(&mv).unwrap();
+        assert!(offer.file.exists());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn offers_from_an_older_version_still_load() {
+    let old = r#"{"file":"a.pdf","key":"k","app":"Zoom","name":null,"folder":null}"#;
+    assert_eq!(serde_json::from_str::<Proposal>(old).unwrap().app.as_deref(), Some("Zoom"));
 }

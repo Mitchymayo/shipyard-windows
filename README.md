@@ -8,6 +8,7 @@ This is the Windows version of [Shipyard for Mac](https://github.com/Mitchymayo/
 
 - **Documents:** a PDF called `Invoice.pdf` is read, and Shipyard offers `2026-03-03 Amazon Invoice.pdf` in `Documents\Receipts and Invoices\2026`. The date and sender come from the document's own text. A file with a clear name keeps it and gets the date in front.
 - **Installers:** an `.exe`, `.msi` or `.msix` whose program is already in Windows' list of installed apps, and was installed after the file arrived, gets an offer to move it to the Recycle Bin.
+- **Extra copies:** a file with exactly the same contents as another one says `Same as report.pdf` and gets an offer to move it to the Recycle Bin. Shipyard compares what is inside, never just the name. The file that arrived first stays, and so does one it has already filed.
 - **One click each:** right-click the box icon in the tray. Each file has Rename and Move, Move to Recycle Bin, Skip and Show in File Explorer. A skipped file is not offered again unless it changes.
 - **Everything else:** the five newest files and folders it has no offer for are listed too, each with one click to keep it, move it to the Recycle Bin or show it in File Explorer. Keep moves it by kind, to your Videos, Pictures, Music or Documents folder. Archives, installers, code and folders have no Keep item. If there are more, one item opens Downloads.
 - **Undo:** the last ten moves are in the menu. Undo puts the file back under its old name, including out of the Recycle Bin. A move leaves the list once its file is gone for good, for example after the Recycle Bin is emptied.
@@ -23,7 +24,7 @@ Files it has no good offer for are listed without a suggestion and otherwise lef
 
 ## Privacy
 
-Everything is read on this PC. Nothing is sent anywhere. The text of a file is never saved or logged; only the proposed name is kept, so a file is read once. When a PDF has no known sender or kind, its first line (up to six words) becomes the proposed name, so those few words are kept too.
+Everything is read on this PC. Nothing is sent anywhere. The text of a file is never saved or logged; only the proposed name is kept, so a file is read once. When a PDF has no known sender or kind, its first line (up to six words) becomes the proposed name, so those few words are kept too. To spot extra copies it keeps a fingerprint (SHA-256) of files that are the same size, never their contents.
 
 ## Get it
 
@@ -44,6 +45,7 @@ target\release\shipyard.exe
 | File | Job |
 |---|---|
 | `src/rules.rs` | Names and files a document from its text, and matches installers to programs. No file access, so `cargo test` checks all of it. |
+| `src/same.rs` | Finds files with exactly the same contents. |
 | `src/extract.rs` | Reads text from PDFs. |
 | `src/yard.rs` | Scans Downloads, moves files, keeps the undo list. |
 | `src/platform.rs` | The Windows parts: installed programs, Recycle Bin, launch at login. |
