@@ -154,9 +154,15 @@ fn scan_in_helper(args: &[String]) -> Option<Found> {
     serde_json::from_str(&line[MARK.len()..]).ok()
 }
 
-/// A box, drawn here so the program needs no picture file. A dot in the corner means files
-/// are waiting.
-fn icon(waiting: bool) -> Icon {
+/// Digits 0 to 9, three dots wide and five tall, one row per number, top row first.
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7],
+];
+
+/// A box, drawn here so the program needs no picture file. A badge on its top right corner
+/// shows how many items are in Downloads (99 stands for 99 or more).
+fn icon(count: usize) -> Icon {
     const N: i32 = 32;
     let mut px = vec![0u8; (N * N * 4) as usize];
     let mut set = |x: i32, y: i32, c: [u8; 4]| {
@@ -173,12 +179,27 @@ fn icon(waiting: bool) -> Icon {
             set(x, y, if edge || lid || tape { dark } else { light });
         }
     }
-    if waiting {
-        for y in 0..12 {
-            for x in 20..32 {
-                let d = (x - 26) * (x - 26) + (y - 6) * (y - 6);
-                if d <= 36 {
-                    set(x, y, if d <= 16 { dark } else { light });
+    if count > 0 {
+        let digits: Vec<usize> = count.min(99).to_string().bytes().map(|b| (b - b'0') as usize).collect();
+        // Each dot of a digit is drawn three by three, so the number survives being shrunk.
+        let width = digits.len() as i32 * 9 + (digits.len() as i32 - 1) * 2 + 6;
+        let left = N - width;
+        for y in 0..19 {
+            for x in left..N {
+                let edge = x == left || x == N - 1 || y == 0 || y == 18;
+                set(x, y, if edge { light } else { dark });
+            }
+        }
+        for (i, d) in digits.iter().enumerate() {
+            for (row, bits) in DIGITS[*d].iter().enumerate() {
+                for col in 0..3 {
+                    if bits & (4 >> col) != 0 {
+                        for dy in 0..3 {
+                            for dx in 0..3 {
+                                set(left + 3 + i as i32 * 11 + col * 3 + dx, 2 + row as i32 * 3 + dy, light);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -209,7 +230,9 @@ impl App {
         let menu = Menu::new();
         let note = |text: &str| MenuItem::new(text, false, None);
         let count = self.proposals.len();
-        let head = if count == 0 { "Downloads is tidy".to_string() } else { format!("{count} to sort in Downloads") };
+        let items = self.items_in_downloads();
+        let in_folder = if items == 1 { "1 item in Downloads".to_string() } else { format!("{items} items in Downloads") };
+        let head = if count == 0 { in_folder } else { format!("{in_folder}, {count} to sort") };
         let _ = menu.append(&note(&head));
         if !self.yard.downloads.is_dir() {
             let _ = menu.append(&note("Shipyard cannot see the Downloads folder."));
@@ -269,10 +292,26 @@ impl App {
         menu
     }
 
+    /// How many things are in Downloads right now: files and folders, not hidden ones.
+    fn items_in_downloads(&self) -> usize {
+        std::fs::read_dir(&self.yard.downloads)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|e| {
+                        let name = e.file_name().to_string_lossy().to_lowercase();
+                        !name.starts_with('.') && name != "desktop.ini"
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     fn refresh(&mut self, tray: &TrayIcon) {
         let count = self.proposals.len();
-        let _ = tray.set_icon(Some(icon(count > 0)));
-        let tip = if count == 0 { "Shipyard: Downloads is tidy".to_string() } else { format!("Shipyard: {count} to sort") };
+        let items = self.items_in_downloads();
+        let _ = tray.set_icon(Some(icon(items)));
+        let tip = format!("Shipyard: {items} in Downloads, {count} to sort");
         let _ = tray.set_tooltip(Some(tip));
         tray.set_menu(Some(Box::new(self.menu())));
     }
@@ -307,7 +346,7 @@ fn run_tray(yard: Yard, args: Vec<String>) {
         let _keep = &watcher;
         match event {
             Event::NewEvents(StartCause::Init) => {
-                let built = TrayIconBuilder::new().with_icon(icon(false)).with_tooltip("Shipyard").with_menu(Box::new(app.menu())).build();
+                let built = TrayIconBuilder::new().with_icon(icon(0)).with_tooltip("Shipyard").with_menu(Box::new(app.menu())).build();
                 match built {
                     Ok(t) => tray = Some(t),
                     Err(e) => {

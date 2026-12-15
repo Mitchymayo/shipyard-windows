@@ -11,7 +11,7 @@ This is the Windows version of [Shipyard for Mac](https://github.com/Mitchymayo/
 - **One click each:** right-click the box icon in the tray. Each file has Rename and Move, Move to Recycle Bin, Skip and Show in File Explorer. A skipped file is not offered again unless it changes.
 - **Undo:** the last ten moves are in the menu. Undo puts the file back under its old name, including out of the Recycle Bin. A move leaves the list once its file is gone for good, for example after the Recycle Bin is emptied.
 - **Empty Recycle Bin:** one item in the menu empties the Recycle Bin. Windows asks first, because that cannot be undone.
-- **Dot on the icon:** a dot on the box means files are waiting. Hover for the count.
+- **Badge on the icon:** a small number on the box icon is how many items are in Downloads, so a growing pile is hard to miss. Hover for the count of files waiting to be sorted.
 
 Files it has no good offer for are left alone: videos, archives, pictures, and documents with a clear name and no known kind.
 
