@@ -1,0 +1,40 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Try the command line on a scratch folder
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "yard"
+          New-Item -ItemType Directory -Force "$d\dl", "$d\docs", "$d\apps" | Out-Null
+          $out = cmd /c "target\release\shipyard.exe --downloads $d\dl --documents $d\docs --apps $d\apps --state $d\state.json --scan-json"
+          $out
+          if (-not ($out -match "SHIPYARD-JSON")) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shipyard-windows
+          path: target/release/shipyard.exe
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME target/release/shipyard.exe --title "Shipyard for Windows $env:GITHUB_REF_NAME" --notes "Download shipyard.exe and run it. Windows may warn that the file is not signed: choose More info, then Run anyway."
