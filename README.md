@@ -10,6 +10,7 @@ This is the Windows version of [Shipyard for Mac](https://github.com/Mitchymayo/
 - **Installers:** an `.exe`, `.msi` or `.msix` whose program is already in Windows' list of installed apps, and was installed after the file arrived, gets an offer to move it to the Recycle Bin.
 - **One click each:** right-click the box icon in the tray. Each file has Rename and Move, Move to Recycle Bin, Skip and Show in File Explorer. A skipped file is not offered again unless it changes.
 - **Undo:** the last ten moves are in the menu. Undo puts the file back under its old name, including out of the Recycle Bin.
+- **Empty Recycle Bin:** one item in the menu empties the Recycle Bin. Windows asks first, because that cannot be undone.
 - **Dot on the icon:** a dot on the box means files are waiting. Hover for the count.
 
 Files it has no good offer for are left alone: videos, archives, pictures, and documents with a clear name and no known kind.

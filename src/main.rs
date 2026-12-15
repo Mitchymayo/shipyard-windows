@@ -109,6 +109,7 @@ enum Action {
     Reveal(PathBuf),
     Undo(Move),
     ScanNow,
+    EmptyBin,
     ToggleLogin,
     Quit,
 }
@@ -257,6 +258,9 @@ impl App {
         }
 
         let _ = menu.append(&MenuItem::with_id(self.add(Action::ScanNow), "Scan Now", true, None));
+        if platform::CAN_EMPTY_BIN {
+            let _ = menu.append(&MenuItem::with_id(self.add(Action::EmptyBin), "Empty Recycle Bin...", true, None));
+        }
         if let Some(on) = platform::launches_at_login() {
             let _ = menu.append(&CheckMenuItem::with_id(self.add(Action::ToggleLogin), "Launch at Login", true, on, None));
         }
@@ -351,6 +355,11 @@ fn run_tray(yard: Yard, args: Vec<String>) {
                     Action::Reveal(file) => platform::reveal(&file),
                     Action::Undo(mv) => failed = app.yard.undo(&mv).err(),
                     Action::ScanNow => {}
+                    // Windows asks before it deletes anything. Files Shipyard binned go too,
+                    // and leave the undo list the next time undo is tried.
+                    Action::EmptyBin => {
+                        platform::empty_bin();
+                    }
                     Action::ToggleLogin => {
                         let on = platform::launches_at_login().unwrap_or(false);
                         failed = platform::set_launch_at_login(!on).err();

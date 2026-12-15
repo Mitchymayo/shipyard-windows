@@ -125,6 +125,17 @@ mod imp {
         }
     }
 
+    /// Empties the Recycle Bin on every drive. Windows shows its own "are you sure" first.
+    /// `Some` because this system can do it.
+    pub fn empty_bin() -> Option<()> {
+        use windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW;
+        unsafe {
+            SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), 0);
+        }
+        Some(())
+    }
+    pub const CAN_EMPTY_BIN: bool = true;
+
     pub fn alert(message: &str) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND};
         unsafe {
@@ -154,6 +165,10 @@ mod imp {
         true
     }
     pub fn attach_console() {}
+    pub fn empty_bin() -> Option<()> {
+        None
+    }
+    pub const CAN_EMPTY_BIN: bool = false;
     pub fn alert(message: &str) {
         eprintln!("{message}");
     }
