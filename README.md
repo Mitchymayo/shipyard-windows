@@ -28,7 +28,7 @@ Everything is read on this PC. Nothing is sent anywhere. The text of a file is n
 
 ## Get it
 
-Download `shipyard.exe` from [Releases](https://github.com/Mitchymayo/shipyard-windows/releases) and run it. The file is not signed, so Windows may show a warning the first time: choose **More info**, then **Run anyway**. Turn on **Launch at Login** in the menu to start it with Windows.
+Download `shipyard.exe` from [Releases](https://github.com/Mitchymayo/shipyard-windows/releases) and run it. The file is not signed, so Windows may show a warning the first time: choose **More info**, then **Run anyway**. [More about the first run](FIRST-RUN.md). Turn on **Launch at Login** in the menu to start it with Windows.
 
 ## Build it yourself
 
@@ -65,7 +65,7 @@ shipyard.exe --downloads C:\tmp\dl --documents C:\tmp\docs --apps C:\tmp\apps --
 
 ## Status
 
-A personal project, shared as is. It is built and tested on Windows by GitHub Actions on every change. The kinds of document and the list of senders it knows are short lists at the top of `src/rules.rs`.
+A personal project, shared as is. GitHub Actions builds it on Windows on every change and clicks through its menu with a real mouse (`verify/drive.py`). The kinds of document and the list of senders it knows are short lists at the top of `src/rules.rs`.
 
 ## License
 
