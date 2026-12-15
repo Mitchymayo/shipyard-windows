@@ -37,4 +37,5 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME target/release/shipyard.exe --title "Shipyard for Windows $env:GITHUB_REF_NAME" --notes "Download shipyard.exe and run it. Windows may warn that the file is not signed: choose More info, then Run anyway."
+        run: |
+          gh release create $env:GITHUB_REF_NAME target/release/shipyard.exe --title "Shipyard for Windows $env:GITHUB_REF_NAME" --notes "Download shipyard.exe and run it. Windows may warn that the file is not signed. Choose More info, then Run anyway."
