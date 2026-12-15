@@ -32,6 +32,9 @@ fn option(args: &[String], name: &str) -> Option<String> {
 
 fn describe(p: &Proposal) -> String {
     let name = p.file.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(same) = &p.same {
+        return format!("BIN    {name}  (same as {})", same.file_name().unwrap_or_default().to_string_lossy());
+    }
     match &p.app {
         Some(app) => format!("BIN    {name}  ({app} is installed)"),
         None => {
@@ -257,6 +260,13 @@ impl App {
             let sub = Submenu::new(&name, true);
             let yes = if let Some(app) = &p.app {
                 let _ = sub.append(&note(&format!("{app} is already installed")));
+                "Move to Recycle Bin"
+            } else if let Some(same) = &p.same {
+                let first = same.file_name().unwrap_or_default().to_string_lossy().replace('&', "&&");
+                let _ = sub.append(&note(&format!("Same as {first}")));
+                if let Some(home) = same.parent().filter(|h| *h != self.yard.downloads) {
+                    let _ = sub.append(&note(&format!("Kept in: {}", home.display().to_string().replace('&', "&&"))));
+                }
                 "Move to Recycle Bin"
             } else {
                 let _ = sub.append(&note(&format!("Rename to: {}", p.name.as_deref().unwrap_or("").replace('&', "&&"))));
