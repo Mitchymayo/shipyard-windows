@@ -73,11 +73,18 @@ mod imp {
     /// Takes the most recently deleted file with this path back out of the Recycle Bin.
     /// `Ok(false)` when it is not there.
     pub fn restore_from_bin(original: &Path) -> Result<bool, String> {
-        let want = original.to_string_lossy().to_lowercase();
+        // The same folder can be written two ways (a short "RUNNER~1" form and the long one),
+        // so folders are compared after Windows has resolved them.
+        let same = |a: &Path, b: &Path| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(a), Ok(b)) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+            _ => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+        };
+        let (Some(folder), Some(name)) = (original.parent(), original.file_name()) else { return Ok(false) };
+        let name = name.to_string_lossy();
         let items = trash::os_limited::list().map_err(|e| e.to_string())?;
         let item = items
             .into_iter()
-            .filter(|i| i.original_path().to_string_lossy().to_lowercase() == want)
+            .filter(|i| i.name.to_string_lossy().eq_ignore_ascii_case(&name) && same(&i.original_parent, folder))
             .max_by_key(|i| i.time_deleted);
         let Some(item) = item else { return Ok(false) };
         trash::os_limited::restore_all([item]).map_err(|e| e.to_string())?;
