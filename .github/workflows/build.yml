@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
 
@@ -32,6 +32,16 @@ jobs:
         with:
           name: shipyard-windows
           path: target/release/shipyard.exe
+      - name: Use it with a real mouse
+        shell: pwsh
+        run: |
+          pip install --quiet pillow reportlab
+          python verify/drive.py target/release/shipyard.exe shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: shots
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
